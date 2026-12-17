@@ -1,60 +1,36 @@
-
 package com.armshop.arm.dto;
 
-public class ProfileUpdateRequest {
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
-    private String fullName;
-    private String phone;
-    private String password;
-    private String preferredLanguage;
-    private String preferredTheme;
-    private Boolean emailNotifications;
+import com.armshop.arm.validation.OneOf;
 
-    public String getFullName() {
-        return fullName;
-    }
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
-    public void setFullName(String fullName) {
-        this.fullName = fullName;
-    }
+@JsonIgnoreProperties(ignoreUnknown = true)
+public record ProfileUpdateRequest(
+        @Pattern(regexp = "^$|^.{2,120}$",
+                message = "Full name must be empty or between 2 and 120 characters")
+        String fullName,
 
-    public String getPhone() {
-        return phone;
-    }
+        @Size(max = 30, message = "Phone number cannot exceed 30 characters")
+        String phone,
 
-    public void setPhone(String phone) {
-        this.phone = phone;
-    }
+        @Pattern(regexp = "^$|^.{8,72}$",
+                message = "Password must be empty or between 8 and 72 characters")
+        String password,
 
-    public String getPassword() {
-        return password;
-    }
+        String currentPassword,
 
-    public void setPassword(String password) {
-        this.password = password;
-    }
+        @OneOf(value = {"ar", "en"}, message = "Language must be ar or en")
+        String preferredLanguage,
 
-    public String getPreferredLanguage() {
-        return preferredLanguage;
-    }
+        @OneOf(value = {"light", "dark"}, message = "Theme must be light or dark")
+        String preferredTheme,
 
-    public void setPreferredLanguage(String preferredLanguage) {
-        this.preferredLanguage = preferredLanguage;
-    }
+        @OneOf(value = {"USD", "ILS", "JOD", "EUR"}, ignoreCase = true,
+                message = "Currency must be one of USD, ILS, JOD, EUR")
+        String preferredCurrency,
 
-    public String getPreferredTheme() {
-        return preferredTheme;
-    }
-
-    public void setPreferredTheme(String preferredTheme) {
-        this.preferredTheme = preferredTheme;
-    }
-
-    public Boolean getEmailNotifications() {
-        return emailNotifications;
-    }
-
-    public void setEmailNotifications(Boolean emailNotifications) {
-        this.emailNotifications = emailNotifications;
-    }
+        Boolean emailNotifications) {
 }
