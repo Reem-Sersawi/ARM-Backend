@@ -1,114 +1,148 @@
-# ARM Watches Shop — Backend & Database
+# ARM Watches Shop — Backend
 
-## Overview
-Spring Boot REST API for the ARM Watches Shop project. The backend uses PostgreSQL hosted on Neon for relational data and includes Spring Security, Swagger/OpenAPI documentation, and a MongoDB dependency/integration point used by the wider project.
+Spring Boot REST API and relational data layer (PostgreSQL) of the ARM Watches Shop, an online
+watch store with three roles: **ADMIN**, **STAFF** and **CUSTOMER**.
 
 ## Technology
-- Java (project configured for Java 21; local build was run with Java 25)
-- Spring Boot 4.2.0
-- Maven Wrapper (`mvnw.cmd`)
-- Spring Data JPA / Hibernate
-- PostgreSQL (Neon)
-- Spring Security
-- Swagger UI / OpenAPI
-- H2 for the application context test
 
-## Prerequisites
-- JDK compatible with the project configuration
-- Internet connection for Maven dependencies and Neon database access
-- Neon PostgreSQL database credentials
-- MongoDB only if the MongoDB-backed functionality is being used
+| Concern | Choice |
+|---|---|
+| Language / runtime | Java 21 |
+| Framework | Spring Boot 4.2 (Web MVC, Security, Data JPA, Validation, Mail, Actuator) |
+| Relational database | PostgreSQL (Neon) through Hibernate / Spring Data JPA |
+| API documentation | springdoc-openapi (Swagger UI) |
+| Build | Maven (wrapper included) |
+| Tests | JUnit 5, Mockito, Spring MockMvc, H2 in-memory database |
 
-## Configure database credentials
-The application reads PostgreSQL credentials from environment variables. Do not commit credentials or send passwords in chat.
+## Project structure
 
-PowerShell example (replace the password locally; do not put it in source control):
-
-```powershell
-$env:SPRING_DATASOURCE_URL="jdbc:postgresql://YOUR-NEON-HOST:5432/neondb?sslmode=require"
-$env:SPRING_DATASOURCE_USERNAME="YOUR-NEON-USERNAME"
-$env:SPRING_DATASOURCE_PASSWORD="YOUR-NEON-PASSWORD"
+```
+src/main/java/com/armshop/arm
+├── config/          security, CORS, async, OpenAPI configuration
+├── controller/      REST endpoints (routing only, no business logic)
+├── dto/             request/response objects (entities are never exposed directly)
+├── service/         business logic (orders, products, users, dashboard, ...)
+│   └── pricing/     checkout pricing engine (coupons, shipping zones, tax)
+├── repository/      Spring Data JPA repositories (data access)
+├── model/           JPA entities
+├── middleware/      servlet filters: request logging, login rate limit, account sync
+├── security/        ownership checks, current user, JSON 401/403 handlers
+├── integration/     external services
+│   ├── currency/       exchange rates (inbound)
+│   └── notification/   ntfy push + SMTP e-mail (outbound)
+├── event/           domain events (order placed, status changed, low stock, ...)
+├── exception/       error types and the global error handler
+├── validation/      custom Bean Validation constraint (@OneOf)
+├── importer/        CSV parser for bulk product import
+└── common/          pagination helpers
 ```
 
-The application configuration expects:
-- `SPRING_DATASOURCE_URL`
-- `SPRING_DATASOURCE_USERNAME`
-- `SPRING_DATASOURCE_PASSWORD`
+## Request lifecycle
 
-## Run locally (Windows PowerShell)
-From the project root:
+1. The request enters the Spring Security filter chain:
+   `RequestLoggingFilter` (request ID + timing) → CORS → `LoginRateLimitFilter` (login only)
+   → session security context → `AccountSyncFilter` (role/account sync with the database)
+   → URL authorization rules.
+2. `DispatcherServlet` routes it to a controller method (path variables, query parameters and a
+   validated `@RequestBody` are bound; `@PreAuthorize` checks roles and ownership).
+3. The controller calls a service; the service runs the business rules inside a transaction and
+   uses repositories to read/write PostgreSQL.
+4. The service maps entities to DTOs; the controller returns them with a suitable status code
+   (200, 201, 204). Any exception is turned into one JSON error format by `GlobalExceptionHandler`.
+5. After the transaction commits, domain events trigger notifications in the background.
+
+## Running locally
+
+1. Create the environment variables listed in `.env.example` (at least the three
+   `SPRING_DATASOURCE_*` values).
+2. Run:
 
 ```powershell
-.\mvnw.cmd clean package
+.\mvnw.cmd clean test
 .\mvnw.cmd spring-boot:run
 ```
 
-Run the application in the same PowerShell session where the three database environment variables have been set.
+Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
-## API documentation
-When the application is running:
-- Swagger UI: `http://localhost:8080/swagger-ui/index.html`
-- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
-- API base URL: `http://localhost:8080`
+The tests use an in-memory H2 database and never connect to Neon.
 
-## API resource groups
-The API includes controller groups for:
-- `/api/users` — registration, login, and user/profile operations
-- `/api/products` — product listing, details, search, pagination, and protected management operations
-- `/api/categories` — category listing, details, and protected management operations
-- `/api/cart` — cart operations
-- `/api/wishlist` — wishlist operations
-- `/api/orders` — order operations
-- `/api/reviews` — product review operations
+The first administrator is created by registering normally and then running, once, in the Neon
+SQL editor: `UPDATE users SET role = 'ADMIN' WHERE email = '...';`.
+After that, administrators manage roles through `PATCH /api/users/{id}/role`.
 
-Use Swagger UI as the authoritative reference for exact request bodies, parameters, response schemas, and endpoint methods.
+## Main features (backend)
 
-## Security notes
-- Registration and login are public.
-- Product and category GET endpoints are public.
-- Product/category create, update, and delete operations require `ADMIN` or `STAFF`.
-- User-specific operations require authentication; ownership checks are enforced for protected user resources.
-- Do not remove authorization checks to make a request return HTTP 200.
-- Login uses a server session. Frontend requests that need the authenticated session must send credentials/cookies and use a compatible CORS origin.
+- **Authentication** with a session cookie; registration always creates a CUSTOMER.
+- **Authorization on the server**: URL rules + `@PreAuthorize`; customers can only reach their own
+  profile, cart, wishlist, orders and reviews. Role changes apply immediately.
+- **Catalogue**: products and categories CRUD; customers only see active products.
+- **Search, filters, sorting, pagination**: products (keyword, category, status, price range),
+  orders (status, customer, keyword, date range), users (keyword, role), reviews (minimum rating).
+- **Checkout business process**: cart → quote (subtotal, coupon, shipping by zone with free
+  shipping threshold, tax) → order with stored price breakdown and invoice number → stock
+  decrease with row locks → status workflow (PENDING → CONFIRMED → SHIPPED → DELIVERED, or
+  CANCELLED) → cancellation returns stock exactly once.
+- **Bulk operations** (ADMIN/STAFF): activate/deactivate many products, percentage price change
+  with preview (`dryRun`), CSV import with validation report and all-or-nothing save
+  (sample: `docs/sample-products.csv`).
+- **Coupons** CRUD (ADMIN/STAFF).
+- **Dashboard**: revenue, orders by status, average order value, low stock, top products,
+  daily sales; plus a personal summary for every user.
+- **User preferences**: language (used in e-mails), theme, currency (prices are converted for
+  display), e-mail notifications (controls whether e-mails are sent).
 
-## Frontend integration
-Configured CORS origins:
-- `http://localhost:3000`
-- `http://localhost:5173`
-- `http://localhost:4200`
+## External services
 
-Allowed methods include GET, POST, PUT, PATCH, DELETE, and OPTIONS. Credentials are enabled. If the frontend uses a different origin, update the CORS allow-list deliberately rather than using a wildcard with credentials.
+| Direction | Service | Use |
+|---|---|---|
+| Inbound | ExchangeRate-API (`open.er-api.com`, no key) | Live exchange rates; prices, carts, quotes and invoices are shown in the user's preferred currency. Cached, with fallback to the base currency. |
+| Outbound | ntfy (`ntfy.sh`, no account) | Push notifications to staff for new orders and low stock. Set `NTFY_TOPIC`. |
+| Outbound (optional) | SMTP e-mail | Order confirmation and status e-mails to customers who enabled e-mail notifications. Set `MAIL_ENABLED=true` and `SPRING_MAIL_*`. |
 
-Base URL for local frontend integration:
-`http://localhost:8080`
+Notifications are sent after the database transaction commits and on a background thread, so a
+slow or failing service never blocks or rolls back an order.
 
-## Tests and build verification
-The backend build was verified with:
+## Integration points for other modules
 
-```powershell
-.\mvnw.cmd clean package
+Services publish Spring application events (`com.armshop.arm.event`):
+`OrderPlacedEvent`, `OrderStatusChangedEvent`, `LowStockEvent`, `ProductsChangedEvent`,
+`UserRegisteredEvent`. Another module (for example an audit log in a document database) can
+consume them with `@EventListener` / `@TransactionalEventListener` without changing these services.
+
+## API overview
+
+See [`docs/API.md`](docs/API.md) for the endpoint list, or Swagger UI for request/response schemas.
+
+Error responses always look like:
+
+```json
+{
+  "timestamp": "2026-12-17T10:00:00",
+  "status": 400,
+  "error": "Bad Request",
+  "message": "Validation failed",
+  "messages": { "price": "Price must be greater than zero" },
+  "path": "/api/products",
+  "requestId": "6f1c..."
+}
 ```
 
-Latest reported result:
-- `BUILD SUCCESS`
-- Tests run: 1
-- Failures: 0
-- Errors: 0
-- Skipped: 0
-- Executable JAR created at `target/arm-0.0.1-SNAPSHOT.jar`
+## Database
 
-The single automated test currently verifies that the Spring application context loads. API behavior was also manually exercised through Swagger during development; do not describe all API operations as automated tests.
+Tables: `users`, `categories`, `products`, `carts`, `cart_items`, `wishlists`, `wishlist_items`,
+`reviews`, `orders`, `order_items`, `order_status_history`, `coupons`.
+Schema changes of this version are additive only — see `docs/database-changes.sql`.
 
-## Notes / known warnings
-- The build succeeds despite a MongoDB connection-refused message when no MongoDB service is running locally (`localhost:27017`). This does not mean MongoDB-backed functionality has been verified. Coordinate MongoDB configuration with the teammate responsible for NoSQL/cloud.
-- SpringDoc may print informational warnings that Swagger endpoints are enabled by default.
-- Mockito/Byte Buddy may print Java-agent warnings during tests; these did not fail the build.
+## Deployment (Docker, e.g. Render)
 
-## Handover checklist
-- [ ] Share the backend source project/repository with the team.
-- [ ] Share Neon connection settings securely (never commit the password).
-- [ ] Confirm each teammate has the required environment variables configured locally.
-- [ ] Share the Swagger UI URL while the backend is running.
-- [ ] Frontend teammate confirms the frontend origin is in the CORS allow-list.
-- [ ] NoSQL/cloud teammate configures the intended MongoDB connection if needed.
-- [ ] Before deployment, review production secrets, CORS origins, Swagger exposure, and database schema migration strategy.
+The included `Dockerfile` builds and runs the application. On the hosting platform, set the
+environment variables from `.env.example` (including the exact frontend origin in
+`CORS_ALLOWED_ORIGINS`). The server listens on `$PORT` when provided.
+
+## Security notes
+
+- Passwords are stored with BCrypt (8–72 characters).
+- Login attempts are rate-limited per client IP.
+- CSRF protection is disabled because the API is consumed cross-origin with credentials limited
+  to the configured origins; review this before a public production launch.
+- Never commit real credentials; use environment variables.
