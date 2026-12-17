@@ -1,4 +1,3 @@
-
 package com.armshop.arm.model;
 
 import jakarta.persistence.*;
@@ -30,7 +29,7 @@ public class Product {
     @Column(nullable = false)
     private boolean active = true;
 
-   @ManyToOne(fetch = FetchType.EAGER)
+    @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "category_id", nullable = false)
     private Category category;
 

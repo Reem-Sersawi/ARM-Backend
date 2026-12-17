@@ -1,4 +1,3 @@
-
 package com.armshop.arm.model;
 
 import jakarta.persistence.*;
@@ -28,6 +27,27 @@ public class Order {
     private String shippingAddress;
 
     private String phone;
+
+    @Column(precision = 10, scale = 2)
+    private BigDecimal subtotal;
+
+    @Column(precision = 10, scale = 2)
+    private BigDecimal discountAmount;
+
+    @Column(precision = 10, scale = 2)
+    private BigDecimal shippingFee;
+
+    @Column(precision = 10, scale = 2)
+    private BigDecimal taxAmount;
+
+    @Column(length = 40)
+    private String couponCode;
+
+    @Column(length = 40)
+    private String shippingZone;
+
+    @Column(length = 40)
+    private String invoiceNumber;
 
     private LocalDateTime createdAt;
 
@@ -60,6 +80,27 @@ public class Order {
 
     public String getPhone() { return phone; }
     public void setPhone(String phone) { this.phone = phone; }
+
+    public BigDecimal getSubtotal() { return subtotal; }
+    public void setSubtotal(BigDecimal subtotal) { this.subtotal = subtotal; }
+
+    public BigDecimal getDiscountAmount() { return discountAmount; }
+    public void setDiscountAmount(BigDecimal discountAmount) { this.discountAmount = discountAmount; }
+
+    public BigDecimal getShippingFee() { return shippingFee; }
+    public void setShippingFee(BigDecimal shippingFee) { this.shippingFee = shippingFee; }
+
+    public BigDecimal getTaxAmount() { return taxAmount; }
+    public void setTaxAmount(BigDecimal taxAmount) { this.taxAmount = taxAmount; }
+
+    public String getCouponCode() { return couponCode; }
+    public void setCouponCode(String couponCode) { this.couponCode = couponCode; }
+
+    public String getShippingZone() { return shippingZone; }
+    public void setShippingZone(String shippingZone) { this.shippingZone = shippingZone; }
+
+    public String getInvoiceNumber() { return invoiceNumber; }
+    public void setInvoiceNumber(String invoiceNumber) { this.invoiceNumber = invoiceNumber; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

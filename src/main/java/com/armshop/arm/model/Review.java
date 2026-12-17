@@ -1,4 +1,3 @@
-
 package com.armshop.arm.model;
 
 import jakarta.persistence.*;
@@ -61,4 +60,3 @@ public class Review {
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
 }
-

@@ -1,4 +1,3 @@
-
 package com.armshop.arm.model;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -46,6 +45,9 @@ public class User {
 
     @Column(nullable = false)
     private boolean emailNotifications = true;
+
+    @Column(length = 3)
+    private String preferredCurrency;
 
     private LocalDateTime createdAt;
 
@@ -127,6 +129,14 @@ public class User {
 
     public void setEmailNotifications(boolean emailNotifications) {
         this.emailNotifications = emailNotifications;
+    }
+
+    public String getPreferredCurrency() {
+        return preferredCurrency;
+    }
+
+    public void setPreferredCurrency(String preferredCurrency) {
+        this.preferredCurrency = preferredCurrency;
     }
 
     public LocalDateTime getCreatedAt() {

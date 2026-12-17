@@ -1,4 +1,3 @@
-
 package com.armshop.arm.model;
 
 import jakarta.persistence.*;
