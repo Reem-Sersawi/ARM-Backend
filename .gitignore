@@ -5,4 +5,6 @@ target/
 *.log
 .idea/
 .vscode/
+*.iml
 .DS_Store
+HELP.md
