@@ -1,47 +1,56 @@
-
 package com.armshop.arm.service;
 
+import com.armshop.arm.dto.CartItemResponse;
+import com.armshop.arm.dto.CartSummaryResponse;
+import com.armshop.arm.exception.BadRequestException;
+import com.armshop.arm.exception.ConflictException;
+import com.armshop.arm.exception.ForbiddenOperationException;
+import com.armshop.arm.exception.ResourceNotFoundException;
+import com.armshop.arm.integration.currency.Conversion;
+import com.armshop.arm.integration.currency.CurrencyService;
 import com.armshop.arm.model.Cart;
 import com.armshop.arm.model.CartItem;
 import com.armshop.arm.model.Product;
 import com.armshop.arm.model.User;
-
-import com.armshop.arm.repository.CartRepository;
 import com.armshop.arm.repository.CartItemRepository;
+import com.armshop.arm.repository.CartRepository;
 import com.armshop.arm.repository.ProductRepository;
 import com.armshop.arm.repository.UserRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
 public class CartService {
 
+    private static final int MAX_QUANTITY_PER_ITEM = 100;
+
     private final CartRepository cartRepository;
     private final CartItemRepository cartItemRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
+    private final CurrencyService currencyService;
 
     public CartService(
             CartRepository cartRepository,
             CartItemRepository cartItemRepository,
             ProductRepository productRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            CurrencyService currencyService) {
 
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.productRepository = productRepository;
         this.userRepository = userRepository;
+        this.currencyService = currencyService;
     }
 
-    // Get or create customer's cart
     private Cart getOrCreateCart(Long userId) {
-
         User user = userRepository.findById(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("User not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("User", userId));
 
         return cartRepository.findByUserId(userId)
                 .orElseGet(() -> {
@@ -51,55 +60,72 @@ public class CartService {
                 });
     }
 
-    // Get all items in customer's cart
-    @Transactional
-    public List<CartItem> getCartItems(Long userId) {
-
-        Cart cart = getOrCreateCart(userId);
-
-        return cartItemRepository.findByCartId(cart.getId());
+    private Cart findCart(Long userId) {
+        return cartRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Cart not found"));
     }
 
-    // Add a product to cart
-    @Transactional
-    public CartItem addProductToCart(
-            Long userId, Long productId, Integer quantity) {
-
+    private static void validateQuantity(Integer quantity) {
         if (quantity == null || quantity <= 0) {
-            throw new RuntimeException("Quantity must be greater than zero");
+            throw new BadRequestException("Quantity must be greater than zero");
         }
+        if (quantity > MAX_QUANTITY_PER_ITEM) {
+            throw new BadRequestException(
+                    "Quantity cannot exceed " + MAX_QUANTITY_PER_ITEM + " per product");
+        }
+    }
+
+    @Transactional
+    public List<CartItemResponse> getCartItems(Long userId) {
+        Cart cart = getOrCreateCart(userId);
+        return cartItemRepository.findByCartId(cart.getId()).stream()
+                .map(CartItemResponse::from)
+                .toList();
+    }
+
+    @Transactional
+    public CartSummaryResponse getCartSummary(Long userId, String displayCurrency) {
+        List<CartItemResponse> items = getCartItems(userId);
+
+        BigDecimal subtotal = items.stream()
+                .map(CartItemResponse::lineTotal)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        int count = items.stream().mapToInt(CartItemResponse::quantity).sum();
+
+        Conversion display = currencyService.convert(subtotal, displayCurrency);
+
+        return new CartSummaryResponse(
+                items, count, subtotal, currencyService.baseCurrency(),
+                display.amount(), display.currency());
+    }
+
+    @Transactional
+    public CartItemResponse addProductToCart(Long userId, Long productId, Integer quantity) {
+        validateQuantity(quantity);
 
         Cart cart = getOrCreateCart(userId);
 
         Product product = productRepository.findById(productId)
-                .orElseThrow(() ->
-                        new RuntimeException("Product not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("Product", productId));
 
         if (!product.isActive()) {
-            throw new RuntimeException("Product is not available");
+            throw new BadRequestException("Product is not available");
         }
 
-        List<CartItem> items =
-                cartItemRepository.findByCartId(cart.getId());
-
-        for (CartItem item : items) {
-
+        for (CartItem item : cartItemRepository.findByCartId(cart.getId())) {
             if (item.getProduct().getId().equals(productId)) {
-
                 int newQuantity = item.getQuantity() + quantity;
-
+                validateQuantity(newQuantity);
                 if (newQuantity > product.getStockQuantity()) {
-                    throw new RuntimeException("Not enough stock");
+                    throw new ConflictException("Not enough stock");
                 }
-
                 item.setQuantity(newQuantity);
-
-                return cartItemRepository.save(item);
+                return CartItemResponse.from(cartItemRepository.save(item));
             }
         }
 
         if (quantity > product.getStockQuantity()) {
-            throw new RuntimeException("Not enough stock");
+            throw new ConflictException("Not enough stock");
         }
 
         CartItem cartItem = new CartItem();
@@ -107,68 +133,41 @@ public class CartService {
         cartItem.setProduct(product);
         cartItem.setQuantity(quantity);
 
-        return cartItemRepository.save(cartItem);
+        return CartItemResponse.from(cartItemRepository.save(cartItem));
     }
 
-    // Update item quantity
-    @Transactional
-    public CartItem updateCartItemQuantity(
-            Long userId, Long cartItemId, Integer quantity) {
-
-        if (quantity == null || quantity <= 0) {
-            throw new RuntimeException("Quantity must be greater than zero");
-        }
-
-        Cart cart = cartRepository.findByUserId(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("Cart not found"));
-
+    private CartItem findOwnItem(Long userId, Long cartItemId) {
+        Cart cart = findCart(userId);
         CartItem item = cartItemRepository.findById(cartItemId)
-                .orElseThrow(() ->
-                        new RuntimeException("Cart item not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("Cart item", cartItemId));
 
         if (!item.getCart().getId().equals(cart.getId())) {
-            throw new RuntimeException("Item does not belong to this cart");
+            throw new ForbiddenOperationException("Item does not belong to this cart");
         }
+        return item;
+    }
 
-        Product product = item.getProduct();
+    @Transactional
+    public CartItemResponse updateCartItemQuantity(Long userId, Long cartItemId, Integer quantity) {
+        validateQuantity(quantity);
 
-        if (quantity > product.getStockQuantity()) {
-            throw new RuntimeException("Not enough stock");
+        CartItem item = findOwnItem(userId, cartItemId);
+
+        if (quantity > item.getProduct().getStockQuantity()) {
+            throw new ConflictException("Not enough stock");
         }
 
         item.setQuantity(quantity);
-
-        return cartItemRepository.save(item);
+        return CartItemResponse.from(cartItemRepository.save(item));
     }
 
-    // Remove one item from cart
     @Transactional
     public void removeCartItem(Long userId, Long cartItemId) {
-
-        Cart cart = cartRepository.findByUserId(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("Cart not found"));
-
-        CartItem item = cartItemRepository.findById(cartItemId)
-                .orElseThrow(() ->
-                        new RuntimeException("Cart item not found"));
-
-        if (!item.getCart().getId().equals(cart.getId())) {
-            throw new RuntimeException("Item does not belong to this cart");
-        }
-
-        cartItemRepository.delete(item);
+        cartItemRepository.delete(findOwnItem(userId, cartItemId));
     }
 
-    // Clear customer's cart
     @Transactional
     public void clearCart(Long userId) {
-
-        Cart cart = cartRepository.findByUserId(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("Cart not found"));
-
-        cartItemRepository.deleteByCartId(cart.getId());
+        cartItemRepository.deleteByCartId(findCart(userId).getId());
     }
 }

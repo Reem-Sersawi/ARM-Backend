@@ -1,21 +1,34 @@
-
 package com.armshop.arm.service;
 
+import com.armshop.arm.common.PageRequests;
+import com.armshop.arm.common.PageResponse;
+import com.armshop.arm.dto.RatingSummaryResponse;
+import com.armshop.arm.dto.ReviewResponse;
+import com.armshop.arm.exception.BadRequestException;
+import com.armshop.arm.exception.ConflictException;
+import com.armshop.arm.exception.ForbiddenOperationException;
+import com.armshop.arm.exception.ResourceNotFoundException;
+import com.armshop.arm.model.Product;
 import com.armshop.arm.model.Review;
 import com.armshop.arm.model.User;
-import com.armshop.arm.model.Product;
-
+import com.armshop.arm.repository.ProductRepository;
 import com.armshop.arm.repository.ReviewRepository;
 import com.armshop.arm.repository.UserRepository;
-import com.armshop.arm.repository.ProductRepository;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class ReviewService {
+
+    private static final int MAX_COMMENT_LENGTH = 2000;
+    private static final Set<String> REVIEW_SORT_FIELDS = Set.of("createdAt", "rating", "id");
 
     private final ReviewRepository reviewRepository;
     private final UserRepository userRepository;
@@ -25,35 +38,33 @@ public class ReviewService {
             ReviewRepository reviewRepository,
             UserRepository userRepository,
             ProductRepository productRepository) {
-
         this.reviewRepository = reviewRepository;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
     }
 
-    // Add a new review
-    @Transactional
-    public Review addReview(
-            Long userId,
-            Long productId,
-            Integer rating,
-            String comment) {
-
+    private static void validate(Integer rating, String comment) {
         if (rating == null || rating < 1 || rating > 5) {
-            throw new RuntimeException("Rating must be between 1 and 5");
+            throw new BadRequestException("Rating must be between 1 and 5");
         }
+        if (comment != null && comment.length() > MAX_COMMENT_LENGTH) {
+            throw new BadRequestException(
+                    "Comment cannot exceed " + MAX_COMMENT_LENGTH + " characters");
+        }
+    }
+
+    @Transactional
+    public ReviewResponse addReview(Long userId, Long productId, Integer rating, String comment) {
+        validate(rating, comment);
 
         User user = userRepository.findById(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("User not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("User", userId));
 
         Product product = productRepository.findById(productId)
-                .orElseThrow(() ->
-                        new RuntimeException("Product not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("Product", productId));
 
         if (reviewRepository.existsByUserIdAndProductId(userId, productId)) {
-            throw new RuntimeException(
-                    "You have already reviewed this product");
+            throw new ConflictException("You have already reviewed this product");
         }
 
         Review review = new Review();
@@ -62,60 +73,87 @@ public class ReviewService {
         review.setRating(rating);
         review.setComment(comment);
 
-        return reviewRepository.save(review);
+        return ReviewResponse.from(reviewRepository.save(review));
     }
 
-    // Get all reviews for a product
-    public List<Review> getReviewsByProduct(Long productId) {
+    @Transactional(readOnly = true)
+    public List<ReviewResponse> getReviewsByProduct(Long productId) {
+        if (!productRepository.existsById(productId)) {
+            throw ResourceNotFoundException.of("Product", productId);
+        }
+        return reviewRepository.findByProductId(productId).stream()
+                .map(ReviewResponse::from)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<ReviewResponse> getReviewsPage(
+            Long productId, Integer minRating,
+            int page, int size, String sortBy, String direction) {
 
         if (!productRepository.existsById(productId)) {
-            throw new RuntimeException("Product not found");
+            throw ResourceNotFoundException.of("Product", productId);
         }
 
-        return reviewRepository.findByProductId(productId);
+        int min = minRating == null ? 1 : minRating;
+        if (min < 1 || min > 5) {
+            throw new BadRequestException("minRating must be between 1 and 5");
+        }
+
+        Pageable pageable = PageRequests.of(page, size, sortBy, direction, REVIEW_SORT_FIELDS);
+
+        return PageResponse.from(
+                reviewRepository.findByProductIdAndRatingGreaterThanEqual(productId, min, pageable),
+                ReviewResponse::from);
     }
 
-    // Get review by ID
-    public Review getReviewById(Long reviewId) {
+    @Transactional(readOnly = true)
+    public RatingSummaryResponse getRatingSummary(Long productId) {
+        if (!productRepository.existsById(productId)) {
+            throw ResourceNotFoundException.of("Product", productId);
+        }
+
+        Double average = reviewRepository.averageRatingForProduct(productId);
+        double rounded = average == null
+                ? 0.0
+                : BigDecimal.valueOf(average).setScale(1, RoundingMode.HALF_UP).doubleValue();
+
+        return new RatingSummaryResponse(
+                productId, rounded, reviewRepository.countByProductId(productId));
+    }
+
+    private Review findReview(Long reviewId) {
         return reviewRepository.findById(reviewId)
-                .orElseThrow(() ->
-                        new RuntimeException("Review not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("Review", reviewId));
     }
 
-    // Update an existing review
-    @Transactional
-    public Review updateReview(
-            Long reviewId,
-            Long userId,
-            Integer rating,
-            String comment) {
+    @Transactional(readOnly = true)
+    public ReviewResponse getReviewById(Long reviewId) {
+        return ReviewResponse.from(findReview(reviewId));
+    }
 
-        Review review = getReviewById(reviewId);
+    @Transactional
+    public ReviewResponse updateReview(Long reviewId, Long userId, Integer rating, String comment) {
+        validate(rating, comment);
+
+        Review review = findReview(reviewId);
 
         if (!review.getUser().getId().equals(userId)) {
-            throw new RuntimeException(
-                    "You are not allowed to update this review");
-        }
-
-        if (rating == null || rating < 1 || rating > 5) {
-            throw new RuntimeException("Rating must be between 1 and 5");
+            throw new ForbiddenOperationException("You are not allowed to update this review");
         }
 
         review.setRating(rating);
         review.setComment(comment);
 
-        return reviewRepository.save(review);
+        return ReviewResponse.from(reviewRepository.save(review));
     }
 
-    // Delete a review
     @Transactional
-    public void deleteReview(Long reviewId, Long userId) {
+    public void deleteReview(Long reviewId, Long userId, boolean moderator) {
+        Review review = findReview(reviewId);
 
-        Review review = getReviewById(reviewId);
-
-        if (!review.getUser().getId().equals(userId)) {
-            throw new RuntimeException(
-                    "You are not allowed to delete this review");
+        if (!moderator && !review.getUser().getId().equals(userId)) {
+            throw new ForbiddenOperationException("You are not allowed to delete this review");
         }
 
         reviewRepository.delete(review);

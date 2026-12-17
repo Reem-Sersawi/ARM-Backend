@@ -1,9 +1,14 @@
-
 package com.armshop.arm.controller;
 
-import com.armshop.arm.model.Review;
+import com.armshop.arm.common.MessageResponse;
+import com.armshop.arm.common.PageResponse;
+import com.armshop.arm.dto.RatingSummaryResponse;
+import com.armshop.arm.dto.ReviewResponse;
+import com.armshop.arm.security.CurrentUserService;
 import com.armshop.arm.service.ReviewService;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,60 +19,66 @@ import java.util.List;
 public class ReviewController {
 
     private final ReviewService reviewService;
+    private final CurrentUserService currentUserService;
 
-    public ReviewController(ReviewService reviewService) {
+    public ReviewController(ReviewService reviewService, CurrentUserService currentUserService) {
         this.reviewService = reviewService;
+        this.currentUserService = currentUserService;
     }
 
-    // Add a review only for the authenticated user
     @PostMapping
     @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public Review addReview(
+    public ResponseEntity<ReviewResponse> addReview(
             @RequestParam Long userId,
             @RequestParam Long productId,
             @RequestParam Integer rating,
             @RequestParam(required = false) String comment) {
-
-        return reviewService.addReview(
-                userId, productId, rating, comment);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(reviewService.addReview(userId, productId, rating, comment));
     }
 
-    // Get reviews by product
     @GetMapping("/product/{productId}")
-    public List<Review> getReviewsByProduct(
-            @PathVariable Long productId) {
-
+    public List<ReviewResponse> getReviewsByProduct(@PathVariable Long productId) {
         return reviewService.getReviewsByProduct(productId);
     }
 
-    // Get review by ID
+    @GetMapping("/product/{productId}/page")
+    public PageResponse<ReviewResponse> getReviewsPage(
+            @PathVariable Long productId,
+            @RequestParam(required = false) Integer minRating,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "DESC") String direction) {
+        return reviewService.getReviewsPage(productId, minRating, page, size, sortBy, direction);
+    }
+
+    @GetMapping("/product/{productId}/summary")
+    public RatingSummaryResponse getRatingSummary(@PathVariable Long productId) {
+        return reviewService.getRatingSummary(productId);
+    }
+
     @GetMapping("/{reviewId}")
-    public Review getReviewById(@PathVariable Long reviewId) {
+    public ReviewResponse getReviewById(@PathVariable Long reviewId) {
         return reviewService.getReviewById(reviewId);
     }
 
-    // Update a review only if it belongs to the authenticated user
     @PutMapping("/{reviewId}")
     @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public Review updateReview(
+    public ReviewResponse updateReview(
             @PathVariable Long reviewId,
             @RequestParam Long userId,
             @RequestParam Integer rating,
             @RequestParam(required = false) String comment) {
-
-        return reviewService.updateReview(
-                reviewId, userId, rating, comment);
+        return reviewService.updateReview(reviewId, userId, rating, comment);
     }
 
-    // Delete a review only if it belongs to the authenticated user
     @DeleteMapping("/{reviewId}")
-    @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public String deleteReview(
+    @PreAuthorize("@userSecurity.isStaffOrAdmin(authentication) or @userSecurity.isOwner(#userId, authentication)")
+    public MessageResponse deleteReview(
             @PathVariable Long reviewId,
-            @RequestParam Long userId) {
-
-        reviewService.deleteReview(reviewId, userId);
-
-        return "Review deleted successfully";
+            @RequestParam(required = false) Long userId) {
+        reviewService.deleteReview(reviewId, userId, currentUserService.isStaffOrAdmin());
+        return new MessageResponse("Review deleted successfully");
     }
 }

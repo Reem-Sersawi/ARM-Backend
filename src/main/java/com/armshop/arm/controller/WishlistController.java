@@ -1,9 +1,11 @@
-
 package com.armshop.arm.controller;
 
-import com.armshop.arm.model.WishlistItem;
+import com.armshop.arm.common.MessageResponse;
+import com.armshop.arm.dto.WishlistItemResponse;
 import com.armshop.arm.service.WishlistService;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,45 +21,34 @@ public class WishlistController {
         this.wishlistService = wishlistService;
     }
 
-    // Get user's wishlist
     @GetMapping("/{userId}")
     @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public List<WishlistItem> getWishlistItems(
-            @PathVariable Long userId) {
-
+    public List<WishlistItemResponse> getWishlistItems(@PathVariable Long userId) {
         return wishlistService.getWishlistItems(userId);
     }
 
-    // Add product to wishlist
     @PostMapping("/{userId}/add/{productId}")
     @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public WishlistItem addProduct(
+    public ResponseEntity<WishlistItemResponse> addProduct(
             @PathVariable Long userId,
             @PathVariable Long productId) {
-
-        return wishlistService.addProduct(userId, productId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(wishlistService.addProduct(userId, productId));
     }
 
-    // Remove item from wishlist
     @DeleteMapping("/{userId}/items/{itemId}")
     @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public String removeProduct(
+    public MessageResponse removeProduct(
             @PathVariable Long userId,
             @PathVariable Long itemId) {
-
         wishlistService.removeProduct(userId, itemId);
-
-        return "Product removed from wishlist successfully";
+        return new MessageResponse("Product removed from wishlist successfully");
     }
 
-    // Clear wishlist
     @DeleteMapping("/{userId}/clear")
     @PreAuthorize("@userSecurity.isOwner(#userId, authentication)")
-    public String clearWishlist(
-            @PathVariable Long userId) {
-
+    public MessageResponse clearWishlist(@PathVariable Long userId) {
         wishlistService.clearWishlist(userId);
-
-        return "Wishlist cleared successfully";
+        return new MessageResponse("Wishlist cleared successfully");
     }
 }

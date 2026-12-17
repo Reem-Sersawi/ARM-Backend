@@ -1,8 +1,18 @@
-
 package com.armshop.arm.service;
 
-import com.armshop.arm.model.*;
-import com.armshop.arm.repository.*;
+import com.armshop.arm.dto.WishlistItemResponse;
+import com.armshop.arm.exception.BadRequestException;
+import com.armshop.arm.exception.ConflictException;
+import com.armshop.arm.exception.ForbiddenOperationException;
+import com.armshop.arm.exception.ResourceNotFoundException;
+import com.armshop.arm.model.Product;
+import com.armshop.arm.model.User;
+import com.armshop.arm.model.Wishlist;
+import com.armshop.arm.model.WishlistItem;
+import com.armshop.arm.repository.ProductRepository;
+import com.armshop.arm.repository.UserRepository;
+import com.armshop.arm.repository.WishlistItemRepository;
+import com.armshop.arm.repository.WishlistRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,19 +32,15 @@ public class WishlistService {
             WishlistItemRepository wishlistItemRepository,
             UserRepository userRepository,
             ProductRepository productRepository) {
-
         this.wishlistRepository = wishlistRepository;
         this.wishlistItemRepository = wishlistItemRepository;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
     }
 
-    // Get or create wishlist for a user
     private Wishlist getOrCreateWishlist(Long userId) {
-
         User user = userRepository.findById(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("User not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("User", userId));
 
         return wishlistRepository.findByUserId(userId)
                 .orElseGet(() -> {
@@ -44,81 +50,64 @@ public class WishlistService {
                 });
     }
 
-    // Get all wishlist items
     @Transactional(readOnly = true)
-    public List<WishlistItem> getWishlistItems(Long userId) {
-
-        userRepository.findById(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("User not found"));
+    public List<WishlistItemResponse> getWishlistItems(Long userId) {
+        if (!userRepository.existsById(userId)) {
+            throw ResourceNotFoundException.of("User", userId);
+        }
 
         return wishlistRepository.findByUserId(userId)
-                .map(wishlist ->
-                        wishlistItemRepository.findByWishlistId(
-                                wishlist.getId()))
+                .map(wishlist -> wishlistItemRepository.findByWishlistId(wishlist.getId())
+                        .stream()
+                        .map(WishlistItemResponse::from)
+                        .toList())
                 .orElse(List.of());
     }
 
-    // Add product to wishlist
     @Transactional
-    public WishlistItem addProduct(Long userId, Long productId) {
-
+    public WishlistItemResponse addProduct(Long userId, Long productId) {
         Wishlist wishlist = getOrCreateWishlist(userId);
 
         Product product = productRepository.findById(productId)
-                .orElseThrow(() ->
-                        new RuntimeException("Product not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("Product", productId));
 
         if (!product.isActive()) {
-            throw new RuntimeException("Product is not available");
+            throw new BadRequestException("Product is not available");
         }
 
         if (wishlistItemRepository
-                .findByWishlistIdAndProductId(
-                        wishlist.getId(), productId).isPresent()) {
-
-            throw new RuntimeException(
-                    "Product already exists in wishlist");
+                .findByWishlistIdAndProductId(wishlist.getId(), productId)
+                .isPresent()) {
+            throw new ConflictException("Product already exists in wishlist");
         }
 
         WishlistItem item = new WishlistItem();
         item.setWishlist(wishlist);
         item.setProduct(product);
 
-        return wishlistItemRepository.save(item);
+        return WishlistItemResponse.from(wishlistItemRepository.save(item));
     }
 
-    // Remove product from wishlist
     @Transactional
     public void removeProduct(Long userId, Long itemId) {
-
         Wishlist wishlist = wishlistRepository.findByUserId(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("Wishlist not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Wishlist not found"));
 
         WishlistItem item = wishlistItemRepository.findById(itemId)
-                .orElseThrow(() ->
-                        new RuntimeException("Wishlist item not found"));
+                .orElseThrow(() -> ResourceNotFoundException.of("Wishlist item", itemId));
 
         if (!item.getWishlist().getId().equals(wishlist.getId())) {
-            throw new RuntimeException(
-                    "This item does not belong to your wishlist");
+            throw new ForbiddenOperationException("This item does not belong to your wishlist");
         }
 
         wishlistItemRepository.delete(item);
     }
 
-    // Clear wishlist
     @Transactional
     public void clearWishlist(Long userId) {
-
         Wishlist wishlist = wishlistRepository.findByUserId(userId)
-                .orElseThrow(() ->
-                        new RuntimeException("Wishlist not found"));
+                .orElseThrow(() -> new ResourceNotFoundException("Wishlist not found"));
 
-        List<WishlistItem> items =
-                wishlistItemRepository.findByWishlistId(wishlist.getId());
-
-        wishlistItemRepository.deleteAll(items);
+        wishlistItemRepository.deleteByWishlistId(wishlist.getId());
     }
 }
